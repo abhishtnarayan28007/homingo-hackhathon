@@ -35,3 +35,41 @@ class AIAnalysis(BaseModel):
     urgency_tier: str       # "HOT", "WARM", or "LOW/SPAM"
     extracted_intent: str   # 1-line clean summary of budget, location, or need
     suggested_reply: str    # Ready-to-copy WhatsApp/call opening line for sales rep
+
+# NEW: The AI Brain Function
+def analyze_lead_with_ai(lead: LeadPayload) -> Optional[AIAnalysis]:
+    """Sends messy lead text to the LLM and forces a strict Pydantic response."""
+    system_prompt = (
+        "You are a sharp Indian B2B sales assistant. Analyze incoming customer inquiries "
+        "(which may be in English or Hinglish). Classify urgency as HOT (clear budget/timeline/ready to buy), "
+        "WARM (general inquiry), or LOW/SPAM (gibberish/job seeker). "
+        "Keep extracted_intent under 15 words and suggested_reply natural for WhatsApp. "
+        "Detect the exact language/script of the customer's raw_message: "
+        " 'English', 'Hindi' (Devanagari script), or 'Hinglish' (Hindi written in Roman/English script). "
+        "- If the customer wrote in English, reply in natural professional English. "
+    "- If the customer wrote in Hinglish (e.g., 'bhaiya rate kya hai'), reply in polite, natural Hinglish (Roman script, NOT Devanagari). "
+    "- If the customer wrote in Hindi (Devanagari script), reply in polite Hindi (Devanagari script)."
+    )
+    user_prompt = (
+        f"Source: {lead.source}\n"
+        f"Customer Name: {lead.name}\n"
+        f"Inquiry: {lead.raw_message}"
+    )
+    # NEW: Call Gemini with our prompt and force it to return our AIAnalysis Pydantic structure
+    try:
+        response = ai_client.models.generate_content(
+            model="gemini-3.5-flash-lite",
+            contents=user_prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=system_prompt,
+                response_mime_type="application/json",
+                response_schema=AIAnalysis,
+                temperature=0.2,
+            )
+        )
+        return response.parsed
+
+    except Exception as ai_err:
+        # If Gemini is down or rate-limited, log a warning and return None instead of crashing
+        logger.warning(f"⚠️ AI analysis failed for {lead.lead_id}, using raw fallback: {ai_err}")
+        return None
