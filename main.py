@@ -143,7 +143,7 @@ def receive_alert(payload: LeadPayload):
         logger.error(f"📡 Telegram Network Failure for {payload.lead_id}: {net_err}")
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to reach Telegram servers: {net_err}"
+            detail=f"Failed to reach Telegram servers:{net_err}"
         )
 
     except HTTPException:
