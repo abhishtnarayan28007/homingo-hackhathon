@@ -153,5 +153,5 @@ def receive_alert(payload: LeadPayload):
         logger.error(f"❌ Failed to process lead {payload.lead_id}. Error: {err}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Pipeline processing failed: {err}"
+            detail=f"Pipeline processing failed:{err}"
         )
