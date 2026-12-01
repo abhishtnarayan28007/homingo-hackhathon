@@ -53,3 +53,35 @@ def generate_mock_lead() -> dict:
         "source": source,
         "raw_message": customer["raw_message"]
     }
+
+def start_simulation(num_leads: int = 4, delay_seconds: int = 4):
+    """Fires mock customer leads to the Deadpool AI Alert Engine."""
+    print(f"🚀 Starting Lead Simulation ({num_leads} leads) -> {API_URL}\n")
+
+    for i in range(1, num_leads + 1):
+        lead_data = generate_mock_lead()
+        print(f"[{i}/{num_leads}] Sending {lead_data['lead_id']} | {lead_data['name']} ({lead_data['source']})...")
+
+        try:
+            response = requests.post(API_URL, json=lead_data, timeout=30)
+            
+            if response.ok:
+                result = response.json()
+                print(f"   ✅ Delivered! Server replied: {result}\n")
+            else:
+                print(f"   ⚠️ Server rejected ({response.status_code}): {response.text}\n")
+
+        except requests.exceptions.ConnectionError:
+                print("   ❌ Connection Failed! Is your uvicorn server running in another terminal?\n")
+                break
+        except requests.exceptions.RequestException as e:
+                print(f"   ❌ Request Exception: {e}\n")
+                
+
+        if i < num_leads:
+            time.sleep(delay_seconds)
+
+    print("🏁 Simulation complete!")
+
+if __name__ == "__main__":
+    start_simulation(num_leads=4, delay_seconds=4)
