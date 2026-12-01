@@ -3,7 +3,7 @@ import logging
 from typing import Optional
 import requests
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, status, BackgroundTasks
 from pydantic import BaseModel
 from google import genai
 from google.genai import types
@@ -20,6 +20,7 @@ CHAT_ID = os.getenv("chat_id")
 Gemini_API_Key = os.getenv("GEMINI_API_KEY")
 # Explicitly pass api_key so genai.Client() always finds it
 ai_client = genai.Client(api_key=Gemini_API_Key) 
+OLOSTEP_API_KEY = os.getenv("OLOSTEP_API_KEY")
 app = FastAPI(title="Deadpool Alert Engine")
 
 class LeadPayload(BaseModel):
@@ -31,13 +32,57 @@ class LeadPayload(BaseModel):
 
     # NEW: Structured Schema that forces the AI to return predictable fields
 class AIAnalysis(BaseModel):
-    detected_language: str  # "en" or "hi" (English or Hinglish)
+    detected_language: str # "English", "Hindi" (Devanagari), or "Hinglish" (Roman script)  
     urgency_tier: str       # "HOT", "WARM", or "LOW/SPAM"
     extracted_intent: str   # 1-line clean summary of budget, location, or need
     suggested_reply: str    # Ready-to-copy WhatsApp/call opening line for sales rep
+    company_summary: Optional[str] = ""  # Optional summary of the company/website if enriched via Olostep
+
+
+def find_website_in_message(message: str) -> str:
+    """Checks each word in the customer message to see if it is a website link."""
+    for word in message.split():
+        if word.startswith("http://") or word.startswith("https://"):
+            return word
+        if word.startswith("www."):
+            return "https://" + word
+    return ""
+
+
+def verify_lead_with_olostep(lead: LeadPayload) -> str:
+    """Detects any website URL in the lead message and scrapes live context via Olostep."""
+    if not OLOSTEP_API_KEY:
+        return ""
+
+    # Step 1: Check if the customer's message contains a website link
+    website_url = find_website_in_message(lead.raw_message)
+    if not website_url:
+        return ""
+    try:
+        response = requests.post(
+            "https://api.olostep.com/v1/scrapes",
+            headers={
+                "Authorization": f"Bearer {OLOSTEP_API_KEY}",
+                "Content-Type": "application/json"
+            },
+            json={
+                 "url_to_scrape": website_url,
+                "formats": ["markdown"]
+            },
+            timeout=15
+        )
+        if response.ok:
+            data = response.json()
+            website_text = data.get("result", {}).get("markdown_content", "")
+            return website_text[:1000]  # Return first 1000 letters of the website
+        return ""
+    except Exception as olo_err:
+        logger.warning(f"⚠️ Olostep web check skipped for {lead.lead_id}: {olo_err}")
+        return ""
+
 
 # NEW: The AI Brain Function
-def analyze_lead_with_ai(lead: LeadPayload) -> Optional[AIAnalysis]:
+def analyze_lead_with_ai(lead: LeadPayload, web_info: str = "") -> Optional[AIAnalysis]:
     """Sends messy lead text to the LLM and forces a strict Pydantic response."""
     system_prompt = (
         "You are a sharp Indian B2B sales assistant. Analyze incoming customer inquiries "
@@ -49,11 +94,13 @@ def analyze_lead_with_ai(lead: LeadPayload) -> Optional[AIAnalysis]:
         "- If the customer wrote in English, reply in natural professional English. "
     "- If the customer wrote in Hinglish (e.g., 'bhaiya rate kya hai'), reply in polite, natural Hinglish (Roman script, NOT Devanagari). "
     "- If the customer wrote in Hindi (Devanagari script), reply in polite Hindi (Devanagari script)."
+    "If Website Info is provided, summarize what the company does in under 12 words in company_summary; otherwise leave it null."
     )
     user_prompt = (
         f"Source: {lead.source}\n"
         f"Customer Name: {lead.name}\n"
         f"Inquiry: {lead.raw_message}"
+        f"Website Info: {web_info if web_info else 'None'}"
     )
     # NEW: Call Gemini with our prompt and force it to return our AIAnalysis Pydantic structure
     try:
@@ -74,12 +121,18 @@ def analyze_lead_with_ai(lead: LeadPayload) -> Optional[AIAnalysis]:
         logger.warning(f"⚠️ AI analysis failed for {lead.lead_id}, using raw fallback: {ai_err}")
         return None
 
-def send_telegram_alert(payload: LeadPayload, ai_data: Optional[AIAnalysis]) -> bool:
+def send_telegram_alert(payload: LeadPayload, ai_data: Optional[AIAnalysis], web_enriched : bool = False) -> bool:
     """Sends a formatted Markdown message to your Telegram chat via Deadpool."""
+    web_badge = "🌐 *Web Context:*  `Enriched via Olostep`\n" if web_enriched else ""
+    company_line = (
+        f"🏢 *Company Intel:*  {ai_data.company_summary}\n" if (ai_data and ai_data.company_summary) else ""
+    )
     if ai_data:
         text = (
             f"⚔️ *DEADPOOL AI ALERT ENGINE* ⚔️\n\n"
             f"🚨 *Urgency:*  `{ai_data.urgency_tier}`\n"
+             f"{web_badge}"
+            f"{company_line}"
             f"🧠 *AI Intent:*  {ai_data.extracted_intent}\n"
             f"💬 *Suggested Reply:*  {ai_data.suggested_reply}\n\n"
             f"🆔 *Lead ID:*  `{payload.lead_id}`\n"
@@ -91,6 +144,7 @@ def send_telegram_alert(payload: LeadPayload, ai_data: Optional[AIAnalysis]) -> 
     else:
         text = (
             f"⚠️ *DEADPOOL ALERT ENGINE (Raw Fallback)* ⚠️\n\n"
+            f"{web_badge}"
             f"🆔 *Lead ID:*  `{payload.lead_id}`\n"
             f"👤 *Name:*  `{payload.name}`\n"
             f"📞 *Phone:*  `{payload.phone}`\n"
@@ -114,44 +168,33 @@ def home():
         "message": "Server is up and listening for incoming events!"
     }
 
-@app.post("/webhook/alert")
-def receive_alert(payload: LeadPayload):
-    logger.info(f"📥 Received Webhook Lead ID: {payload.lead_id} from {payload.source} [{payload.name}]")
+def process_lead_pipeline(payload: LeadPayload):
+    """Runs Olostep enrichment, Gemini analysis, and Telegram dispatch in the background."""
     try:
+        logger.info(f"🌐 Checking lead {payload.lead_id} for website context via Olostep...")
+        website_info = verify_lead_with_olostep(payload)
+
         logger.info(f"🧠 Analyzing lead {payload.lead_id} with Gemini AI...")
-        ai_insights = analyze_lead_with_ai(payload)
+        ai_insights = analyze_lead_with_ai(payload, website_info)
 
         logger.info(f"🚀 Dispatching alert {payload.lead_id} to Deadpool Telegram channel...")
-        success = send_telegram_alert(payload, ai_insights)
+        success = send_telegram_alert(payload, ai_insights, bool(website_info))
 
-        if not success:
+        if success:
+            logger.info(f"✅ Successfully dispatched lead {payload.lead_id}!")
+        else:
             logger.error(f"⚠️ Telegram rejected message for {payload.lead_id}")
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Telegram API rejected the alert request."
-            )
-
-        logger.info(f"✅ Successfully dispatched lead {payload.lead_id}!")
-        return {
-            "status": "success",
-            "lead_id": payload.lead_id,
-            "ai_urgency": ai_insights.urgency_tier if ai_insights else "FALLBACK",
-            "action": "dispatched_to_deadpool"
-        }
-
-    except requests.exceptions.RequestException as net_err:
-        logger.error(f"📡 Telegram Network Failure for {payload.lead_id}: {net_err}")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to reach Telegram servers:{net_err}"
-        )
-
-    except HTTPException:
-        raise
 
     except Exception as err:
-        logger.error(f"❌ Failed to process lead {payload.lead_id}. Error: {err}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Pipeline processing failed:{err}"
-        )
+        logger.error(f"❌ Background pipeline failed for lead {payload.lead_id}: {err}")
+
+
+@app.post("/webhook/alert", status_code=status.HTTP_202_ACCEPTED)
+def receive_alert(payload: LeadPayload, background_tasks: BackgroundTasks):
+    logger.info(f"📥 Received Webhook Lead ID: {payload.lead_id} from {payload.source} [{payload.name}]")
+    background_tasks.add_task(process_lead_pipeline, payload)
+    return {
+        "status": "accepted",
+        "lead_id": payload.lead_id,
+        "action": "queued_in_background"
+    }

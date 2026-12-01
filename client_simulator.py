@@ -37,6 +37,27 @@ SAMPLE_LEADS = [
         "name": "Rudra Pratap Singh",
         "phone": "+91-9988776655",
         "raw_message": "Need 2500 sq ft furnished office space near Sector 62 Metro ASAP. Shifting team next month, call me today."
+
+    },
+    {
+         "name": "Ananya Sharma",
+        "phone": "+91-9876543211",
+        "raw_message": "Hi, I'm Ananya from https://example.com looking for bulk office space in Noida"
+    },
+    {
+        "name": "Vikram Malhotra",
+        "phone": "+91-9811445566",
+        "raw_message": "Hi, I am from https://godrejproperties.com looking for a bulk corporate tie-up for 15 furnished apartments near Sector 150 Noida by next quarter."
+    },
+    {
+        "name": "Ananya Sharma",
+        "phone": "+91-9871234560",
+        "raw_message": "Hello team, we are expanding operations at https://zomato.com and need a 5000 sq ft commercial hub in Ghaziabad / Noida Expressway ASAP."
+    },
+    {
+        "name": "Rohan Verma",
+        "phone": "+91-9910223344",
+        "raw_message": "Bhaiya humari company https://boat-lifestyle.com ke liye Noida mein new warehouse aur office space dekh rahe hain, urgent call back chahiye."
     }
 ]
 
