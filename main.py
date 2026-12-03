@@ -7,6 +7,7 @@ from fastapi import FastAPI, HTTPException, status, BackgroundTasks
 from pydantic import BaseModel
 from google import genai
 from google.genai import types
+import urllib.parse
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -39,14 +40,27 @@ class AIAnalysis(BaseModel):
     company_summary: Optional[str] = ""  # Optional summary of the company/website if enriched via Olostep
 
 
+FREE_EMAIL_DOMAINS = {"gmail.com", "yahoo.com", "hotmail.com", "outlook.com", "icloud.com", "rediffmail.com"}
+
 def find_website_in_message(message: str) -> str:
-    """Checks each word in the customer message to see if it is a website link."""
-    for word in message.split():
+    """Finds either a direct URL or a corporate email domain inside the lead message."""
+    for raw_word in message.split():
+        word = raw_word.strip(".,!?()\"'")
+
+        # 1. Check if the word is already a website link
         if word.startswith("http://") or word.startswith("https://"):
             return word
         if word.startswith("www."):
             return "https://" + word
+
+        # 2. Check if the word is a business email (e.g., vikram@godrejproperties.com)
+        if "@" in word and "." in word.split("@")[-1]:
+            domain = word.split("@")[-1].lower()
+            if domain not in FREE_EMAIL_DOMAINS:
+                return "https://" + domain
+
     return ""
+
 
 
 def verify_lead_with_olostep(lead: LeadPayload) -> str:
@@ -54,10 +68,14 @@ def verify_lead_with_olostep(lead: LeadPayload) -> str:
     if not OLOSTEP_API_KEY:
         return ""
 
-    # Step 1: Check if the customer's message contains a website link
-    website_url = find_website_in_message(lead.raw_message)
-    if not website_url:
-        return ""
+     # 1. First try direct URL or corporate email domain
+    target_url = find_website_in_message(lead.raw_message)
+
+   
+    # 2. If no URL/corporate email exists, build a live web search URL for the inquiry
+    if not target_url:
+        query = urllib.parse.quote_plus(f"{lead.raw_message[:80]} India price details")
+        target_url = f"https://html.duckduckgo.com/html/?q={query}"
     try:
         response = requests.post(
             "https://api.olostep.com/v1/scrapes",
@@ -66,7 +84,7 @@ def verify_lead_with_olostep(lead: LeadPayload) -> str:
                 "Content-Type": "application/json"
             },
             json={
-                 "url_to_scrape": website_url,
+                 "url_to_scrape": target_url,
                 "formats": ["markdown"]
             },
             timeout=15
@@ -74,7 +92,7 @@ def verify_lead_with_olostep(lead: LeadPayload) -> str:
         if response.ok:
             data = response.json()
             website_text = data.get("result", {}).get("markdown_content", "")
-            return website_text[:1000]  # Return first 1000 letters of the website
+            return website_text[:1000].strip()  # Return first 1000 letters of the website
         return ""
     except Exception as olo_err:
         logger.warning(f"⚠️ Olostep web check skipped for {lead.lead_id}: {olo_err}")
@@ -95,6 +113,9 @@ def analyze_lead_with_ai(lead: LeadPayload, web_info: str = "") -> Optional[AIAn
     "- If the customer wrote in Hinglish (e.g., 'bhaiya rate kya hai'), reply in polite, natural Hinglish (Roman script, NOT Devanagari). "
     "- If the customer wrote in Hindi (Devanagari script), reply in polite Hindi (Devanagari script)."
     "If Website Info is provided, summarize what the company does in under 12 words in company_summary; otherwise leave it null."
+    "If Scraped Website Context is provided and shows the lead is from a legitimate business, enterprise, or high-value buyer, "
+    "upgrade urgency_tier to HOT even if their inquiry message is short or casual, and tailor suggested_reply to their industry. "
+
     )
     user_prompt = (
         f"Source: {lead.source}\n"

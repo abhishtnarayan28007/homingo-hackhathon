@@ -58,6 +58,16 @@ SAMPLE_LEADS = [
         "name": "Rohan Verma",
         "phone": "+91-9910223344",
         "raw_message": "Bhaiya humari company https://boat-lifestyle.com ke liye Noida mein new warehouse aur office space dekh rahe hain, urgent call back chahiye."
+    },
+    {
+        "name": "Abhinandan Mishra",
+        "phone": "+91-9811223344",
+        "raw_message": "Hi, looking for commercial space near Sector 150 Noida. Help me if you can (my work email is abhinandan@GodrejProperties.com)."
+    },
+    {
+        "name": "Shraddha Kapoor",
+        "phone": "+91-9876543210",
+        "raw_message": "Hi, my email is sneha.kapoor@gmail.com. Looking for a ready-to-move 3BHK in Sector 150 Noida, budget around 2.2 Cr, want to visit this Sunday."
     }
 ]
 
@@ -75,7 +85,7 @@ def generate_mock_lead() -> dict:
         "raw_message": customer["raw_message"]
     }
 
-def start_simulation(num_leads: int = 4, delay_seconds: int = 4):
+def start_simulation(num_leads: int = 5, delay_seconds: int = 4):
     """Fires mock customer leads to the Deadpool AI Alert Engine."""
     print(f"🚀 Starting Lead Simulation ({num_leads} leads) -> {API_URL}\n")
 
@@ -105,4 +115,4 @@ def start_simulation(num_leads: int = 4, delay_seconds: int = 4):
     print("🏁 Simulation complete!")
 
 if __name__ == "__main__":
-    start_simulation(num_leads=4, delay_seconds=4)
+    start_simulation(num_leads=5, delay_seconds=4)
