@@ -40,9 +40,9 @@ SAMPLE_LEADS = [
 
     },
     {
-         "name": "Ananya Sharma",
+         "name": "Roy Sharma",
         "phone": "+91-9876543211",
-        "raw_message": "Hi, I'm Ananya from https://example.com looking for bulk office space in Noida"
+        "raw_message": "Hi, I'm Roy from https://example.com looking for bulk office space in Noida"
     },
     {
         "name": "Vikram Malhotra",

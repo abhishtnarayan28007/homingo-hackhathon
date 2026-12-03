@@ -1,3 +1,4 @@
+import time
 import os
 import logging
 from typing import Optional
@@ -92,8 +93,10 @@ def verify_lead_with_olostep(lead: LeadPayload) -> str:
         if response.ok:
             data = response.json()
             website_text = data.get("result", {}).get("markdown_content", "")
-            return website_text[:1000].strip()  # Return first 1000 letters of the website
-        return ""
+            if "duckduckgo.com" in target_url:
+                return website_text[400:1600].strip()  # Skips top menu, grabs real search results
+            return website_text[:1000].strip()
+
     except Exception as olo_err:
         logger.warning(f"⚠️ Olostep web check skipped for {lead.lead_id}: {olo_err}")
         return ""
@@ -124,23 +127,33 @@ def analyze_lead_with_ai(lead: LeadPayload, web_info: str = "") -> Optional[AIAn
         f"Website Info: {web_info if web_info else 'None'}"
     )
     # NEW: Call Gemini with our prompt and force it to return our AIAnalysis Pydantic structure
-    try:
-        response = ai_client.models.generate_content(
-            model="gemini-3.5-flash-lite",
-            contents=user_prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                response_mime_type="application/json",
-                response_schema=AIAnalysis,
-                temperature=0.2,
-            )
-        )
-        return response.parsed
+    candidate_models = [
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+    ]
 
-    except Exception as ai_err:
-        # If Gemini is down or rate-limited, log a warning and return None instead of crashing
-        logger.warning(f"⚠️ AI analysis failed for {lead.lead_id}, using raw fallback: {ai_err}")
-        return None
+    for model_name in candidate_models:
+        try:
+            response = ai_client.models.generate_content(
+                model=model_name,
+                contents=user_prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_prompt,
+                    response_mime_type="application/json",
+                    response_schema=AIAnalysis,
+                    temperature=0.2,
+                )
+            )
+            return response.parsed
+
+        except Exception as ai_err:
+            logger.warning(f"⚠️ {model_name} busy/unavailable for {lead.lead_id}, switching model... ({ai_err})")
+            time.sleep(0.5)
+
+    logger.error(f"❌ All Gemini models busy for {lead.lead_id}, using raw fallback.")
+    return None
+
+
 
 def send_telegram_alert(payload: LeadPayload, ai_data: Optional[AIAnalysis], web_enriched : bool = False) -> bool:
     """Sends a formatted Markdown message to your Telegram chat via Deadpool."""
@@ -165,7 +178,6 @@ def send_telegram_alert(payload: LeadPayload, ai_data: Optional[AIAnalysis], web
     else:
         text = (
             f"⚠️ *DEADPOOL ALERT ENGINE (Raw Fallback)* ⚠️\n\n"
-            f"{web_badge}"
             f"🆔 *Lead ID:*  `{payload.lead_id}`\n"
             f"👤 *Name:*  `{payload.name}`\n"
             f"📞 *Phone:*  `{payload.phone}`\n"
@@ -177,7 +189,7 @@ def send_telegram_alert(payload: LeadPayload, ai_data: Optional[AIAnalysis], web
     response = requests.post(
         url,
         json={"chat_id": CHAT_ID, "text": text, "parse_mode": "Markdown"},
-        timeout=5
+        timeout=10
     )
     return response.ok
 
